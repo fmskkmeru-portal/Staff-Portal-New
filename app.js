@@ -701,10 +701,6 @@ $("#pwForm").addEventListener("submit", async ev => {
    edit mode. Administrators can change everything; staff can add, change and
    delete only their own leave. The server enforces the same rules.
    ========================================================================== */
-const SHIFTS = [["pagi", "Pagi"], ["petang", "Petang"], ["malam", "Malam"], ["cuti", "Cuti"]];
-const SHIFT_LABEL = { pagi: "Pagi", petang: "Petang", malam: "Malam", cuti: "Cuti" };
-const SHIFT_TIME = { pagi: "8 am to 5 pm", petang: "2 pm to 10 pm", malam: "10 pm to 8 am" };
-const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const TAGS = [["urgent", "Urgent"], ["circular", "Circular"], ["notice", "Notice"], ["event", "Event"]];
 const TAG_LABEL = Object.fromEntries(TAGS);
 const LEAVE_TYPES = ["Cuti Tahunan", "Cuti Sakit", "Cuti Kecemasan", "Cuti Bersalin", "Cuti Ganti", "Kursus / Tugas Luar"];
@@ -728,7 +724,6 @@ const fmtRange = l => {
   return fmtDate(l.start, { day: "numeric", month: "short" }) + " to " + fmtDate(end);
 };
 const onLeave = (l, iso) => isISO(l.start) && l.start <= iso && iso <= (l.end || l.start);
-const todayIdx = () => (new Date().getDay() + 6) % 7;   // Monday = 0
 const whenBox = iso => isISO(iso)
   ? `<div class="when"><strong>${parseISO(iso).getDate()}</strong><span>${parseISO(iso).toLocaleDateString("en-GB", { month: "short" })}</span></div>`
   : "";
@@ -750,7 +745,7 @@ function acts(coll, rec) {
 }
 
 /* ---------- filters ---------- */
-const ui = { annTag: "", rosterUnit: "", docCat: "", dirUnit: "" };
+const ui = { annTag: "", docCat: "", dirUnit: "" };
 function renderChips(el, values, key, allLabel, labels = {}) {
   const cur = values.includes(ui[key]) ? ui[key] : "";
   ui[key] = cur;
@@ -765,33 +760,27 @@ const uniq = list => [...new Set(list.filter(Boolean))].sort((a, b) => a.localeC
 function renderAll() {
   if (!state.data || !state.user) return;
   renderBoard(); renderUrgent(); renderHomeAnn(); renderHomeLeave();
-  renderAnn(); renderRoster(); renderOncall(); renderLeave(); renderDocs(); renderDir(); renderUnitExt();
+  renderAnn(); renderOncall(); renderLeave(); renderDocs(); renderDir(); renderUnitExt();
   $("#addLeaveBtn").textContent = isAdmin() ? "Add leave" : "Add my leave";
 }
 
-/* ---------- the duty board ---------- */
+/* ---------- today's board: date, who is on call, who is away ---------- */
+const oncallOn = iso => state.data.oncall.filter(o => o.date === iso);
+const contactOf = o => o.contact ? `<span>${esc(o.contact)}</span>` : "";
+
 function renderBoard() {
-  const now = new Date(), t = todayIdx(), today = todayISO();
+  const now = new Date(), today = todayISO();
   $("#bdWeekday").textContent = now.toLocaleDateString("en-GB", { weekday: "long" });
   $("#bdDate").textContent = now.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
   const h = now.getHours();
   $("#bdHello").textContent = (h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening") + ", " + firstName(state.user.name) + ".";
 
-  $("#lanes").innerHTML = ["pagi", "petang", "malam"].map(sh => {
-    const people = state.data.roster.filter(r => r.d[t] === sh);
-    return `<div class="lane ${sh}">
-      <div class="lane-head"><strong>${SHIFT_LABEL[sh]}</strong><span>${SHIFT_TIME[sh]}</span></div>
-      ${people.length ? `<div class="tags">${people.map(p =>
-        `<span class="tag-person" title="${esc(p.unit)}${p.ext ? ", ext " + esc(p.ext) : ""}"><i>${esc(initials(p.name))}</i>${esc(p.name)}</span>`).join("")}</div>`
-        : '<p class="lane-empty">No one rostered</p>'}
-    </div>`;
-  }).join("");
-
-  const oc = state.data.oncall.filter(o => isISO(o.date)).sort((a, b) => a.date.localeCompare(b.date));
-  const tOc = oc.find(o => o.date === today), next = oc.find(o => o.date > today);
-  $("#bfOncall").textContent = tOc ? tOc.officer + (tOc.contact ? ", " + tOc.contact : "")
-    : next ? "Next: " + next.officer + " on " + fmtDate(next.date, { weekday: "short", day: "numeric", month: "short" })
-    : "Not listed";
+  const t = oncallOn(today);
+  $("#ocToday").innerHTML = t.length
+    ? `<ul class="oc-names">${t.map(o => `<li><strong>${esc(o.officer)}</strong>${contactOf(o)}</li>`).join("")}</ul>`
+    : `<p class="oc-none">No one listed for today.${isAdmin() ? ' <button type="button" class="link light" data-add="oncall" data-date="' + today + '">Add on-call</button>' : ""}</p>`;
+  const tm = oncallOn(addDays(today, 1));
+  $("#ocTomorrow").textContent = tm.length ? tm.map(o => o.officer).join(", ") : "Not listed yet";
   const away = state.data.leave.filter(l => onLeave(l, today)).map(l => l.name);
   $("#bfAway").textContent = away.length ? away.join(", ") : "No one";
 }
@@ -859,30 +848,31 @@ function renderLeave() {
     || '<div class="empty">No current or upcoming leave. Record yours with “Add my leave”.</div>';
 }
 
-/* ---------- roster & on call ---------- */
-function renderRoster() {
-  const t = todayIdx();
-  renderChips($("#rosterChips"), uniq(state.data.roster.map(r => r.unit)), "rosterUnit", "All units");
-  $("#rosterHead").innerHTML = "<th>Staff</th>" + DAY_NAMES.map((d, i) => `<th class="${i === t ? "today" : ""}">${d}${i === t ? " (today)" : ""}</th>`).join("")
-    + (isAdmin() ? "<th></th>" : "");
-  const rows = state.data.roster.filter(r => !ui.rosterUnit || r.unit === ui.rosterUnit);
-  $("#rosterBody").innerHTML = rows.map(r => `<tr>
-      <td><strong>${esc(r.name)}</strong><span>${esc(r.unit)}${r.ext ? ", ext " + esc(r.ext) : ""}</span></td>
-      ${r.d.map((v, i) => `<td class="${i === t ? "today" : ""}"><span class="shift ${esc(v)}">${esc(SHIFT_LABEL[v] || v)}</span></td>`).join("")}
-      ${isAdmin() ? `<td>${acts("roster", r)}</td>` : ""}
-    </tr>`).join("") || `<tr><td colspan="9" class="empty">No one on the roster yet.</td></tr>`;
+/* ---------- on-call roster: one row per day ---------- */
+function dayRow(iso, entries) {
+  const today = iso === todayISO(), tomorrow = iso === addDays(todayISO(), 1);
+  const label = today ? "Today" : tomorrow ? "Tomorrow" : fmtDate(iso, { weekday: "long" });
+  return `<div class="item day${today ? " today" : ""}${entries.length ? "" : " empty-day"}">
+    ${whenBox(iso)}
+    <div class="main">
+      <p class="sub day-label">${esc(label)}</p>
+      ${entries.length ? entries.map(o => `<div class="oc-entry">
+          <div><p class="title">${esc(o.officer)}</p>${o.contact ? `<p class="sub">${esc(o.contact)}</p>` : ""}</div>${acts("oncall", o)}
+        </div>`).join("") : '<p class="sub muted">No one listed</p>'}
+    </div>
+    ${isAdmin() ? `<button type="button" class="add-day" data-add="oncall" data-date="${iso}" aria-label="Add on-call for ${esc(fmtDate(iso))}" title="Add on-call">+</button>` : ""}
+  </div>`;
 }
 
 function renderOncall() {
-  const t = todayISO();
-  const dated = state.data.oncall.filter(o => isISO(o.date) && o.date >= t).sort((a, b) => a.date.localeCompare(b.date));
-  const older = state.data.oncall.filter(o => !isISO(o.date));
-  $("#oncallList").innerHTML = [...dated, ...older].map(o => `<div class="item${o.date === t ? " today" : ""}">
-      ${whenBox(o.date)}
-      <div class="main"><p class="title">${esc(o.officer)}${o.date === t ? '<span class="pill">Today</span>' : ""}</p>
-        <p class="sub">${isISO(o.date) ? esc(fmtDate(o.date, { weekday: "long" })) : esc(o.date)}${o.contact ? ", " + esc(o.contact) : ""}</p></div>
-      ${acts("oncall", o)}
-    </div>`).join("") || '<div class="empty">No upcoming on-call dates.</div>';
+  const t = todayISO(), days = Array.from({ length: 14 }, (_, i) => addDays(t, i)), last = days[13];
+  $("#oncallList").innerHTML = days.map(d => dayRow(d, oncallOn(d))).join("");
+  const laterDates = uniq(state.data.oncall.filter(o => isISO(o.date) && o.date > last).map(o => o.date));
+  const undated = state.data.oncall.filter(o => !isISO(o.date));
+  $("#oncallLaterWrap").hidden = !laterDates.length && !undated.length;
+  $("#oncallLater").innerHTML = laterDates.map(d => dayRow(d, oncallOn(d))).join("") +
+    undated.map(o => `<div class="item"><div class="main"><p class="sub day-label">${esc(o.date)}</p>
+      <div class="oc-entry"><div><p class="title">${esc(o.officer)}</p>${o.contact ? `<p class="sub">${esc(o.contact)}</p>` : ""}</div>${acts("oncall", o)}</div></div></div>`).join("");
 }
 $("#printBtn").addEventListener("click", () => window.print());
 
@@ -946,18 +936,11 @@ const SCHEMAS = {
     { key: "pinned", label: "Pin to the top of the notices", type: "checkbox" },
     { key: "notify", label: "Send a notification to staff phones and laptops", type: "checkbox", transient: true, defNew: true }
   ]},
-  roster: { label: "roster entry", fields: [
-    { key: "name", label: "Staff name", type: "text", required: true },
-    { key: "unit", label: "Unit", type: "text", required: true },
-    { key: "ext", label: "Extension", type: "text" },
-    { key: "d", label: "Shifts", type: "shifts" },
-    { key: "notify", label: "Tell staff the roster has changed", type: "checkbox", transient: true }
-  ]},
-  oncall: { label: "on-call date", fields: [
-    { key: "date", label: "Date", type: "date", required: true },
-    { key: "officer", label: "Medical officer", type: "text", required: true },
-    { key: "contact", label: "Contact", type: "text" },
-    { key: "notify", label: "Tell staff the on-call list has changed", type: "checkbox", transient: true }
+  oncall: { label: "on-call", fields: [
+    { key: "date", label: "Day", type: "date", required: true, def: () => todayISO() },
+    { key: "officer", label: "Staff on call", type: "text", required: true, staffList: true, placeholder: "Start typing a name" },
+    { key: "contact", label: "Contact", type: "text", placeholder: "e.g. Ext 202 or 012-345 6789" },
+    { key: "notify", label: "Tell staff the on-call roster has changed", type: "checkbox", transient: true }
   ]},
   leave: { label: "leave", fields: [
     { key: "name", label: "Staff name", type: "text", required: true, adminOnly: true },
@@ -999,18 +982,12 @@ function fieldHtml(f, v) {
   if (f.type === "date")
     return `<div class="field"><label>${esc(f.label)}${star}</label><input type="date" data-k="${f.key}" value="${isISO(v) ? v : ""}">${
       f.hint ? `<span class="cell-sub">${esc(f.hint)}</span>` : ""}${v && !isISO(v) ? `<span class="cell-sub">Previously: ${esc(v)}</span>` : ""}</div>`;
-  if (f.type === "shifts")
-    return `<div class="field"><label>${esc(f.label)}</label>
-      <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:5px;">${
-        DAY_NAMES.map((d, i) => `<div><div class="small" style="text-align:center;margin-bottom:3px;">${d}</div>
-          <select data-shift="${i}" style="padding:7px 2px;font-size:12.5px;" aria-label="${d}">${
-            SHIFTS.map(s => `<option value="${s[0]}" ${(v && v[i]) === s[0] ? "selected" : ""}>${s[1]}</option>`).join("")
-          }</select></div>`).join("")}</div></div>`;
+  const list = f.staffList ? `<datalist id="dl-${f.key}">${uniq(state.data.staff.map(x => x.name)).map(n => `<option value="${esc(n)}">`).join("")}</datalist>` : "";
   return `<div class="field"><label>${esc(f.label)}${star}</label>
-    <input type="text" data-k="${f.key}" maxlength="${f.url ? 2000 : 300}" value="${esc(v)}" placeholder="${esc(f.placeholder || "")}"></div>`;
+    <input type="text" data-k="${f.key}" maxlength="${f.url ? 2000 : 300}" value="${esc(v)}" placeholder="${esc(f.placeholder || "")}"${f.staffList ? ` list="dl-${f.key}" autocomplete="off"` : ""}>${list}</div>`;
 }
 
-function openEditor(coll, id) {
+function openEditor(coll, id, preset = {}) {
   const schema = SCHEMAS[coll];
   const rec = id ? state.data[coll].find(r => r.id === id) : null;
   if (id && !rec) { toast("That entry no longer exists."); return; }
@@ -1018,7 +995,7 @@ function openEditor(coll, id) {
   const html = fields.map(f => {
     let v = rec ? rec[f.key] : "";
     if (f.transient) v = rec ? false : !!f.defNew;
-    else if (!rec && f.type === "shifts") v = ["pagi", "pagi", "pagi", "pagi", "pagi", "cuti", "cuti"];
+    else if (!rec && preset[f.key]) v = preset[f.key];
     else if (!rec && f.def) v = f.def();
     else if (!rec && f.type === "select") v = f.options[0][0];
     return fieldHtml(f, v);
@@ -1029,7 +1006,6 @@ function openEditor(coll, id) {
     const out = {};
     let notify = false;
     for (const f of fields) {
-      if (f.type === "shifts") { out.d = $$("#modalBody [data-shift]").map(s => s.value); continue; }
       const el = $(`#modalBody [data-k="${f.key}"]`);
       const v = f.type === "checkbox" ? el.checked : el.value.trim();
       if (f.transient) { notify = v; continue; }
@@ -1039,7 +1015,7 @@ function openEditor(coll, id) {
     }
     if (coll === "leave" && out.end && out.end < out.start) { toast("The last day must be on or after the first day."); return true; }
     const item = Object.assign({}, rec || {}, out);
-    const n = coll === "announcements" ? { announce: notify } : (coll === "roster" || coll === "oncall") ? { roster: notify } : undefined;
+    const n = coll === "announcements" ? { announce: notify } : coll === "oncall" ? { roster: notify } : undefined;
     const r = await api("saveItem", { collection: coll, item, notify: n });
     state.data = r.data; state.version = r.version; state.loadedAt = Date.now();
     renderAll();
@@ -1047,6 +1023,13 @@ function openEditor(coll, id) {
       : r.pushReady ? " No devices have notifications turned on yet." : " Notifications are not set up yet.") : "";
     toast((rec ? "Saved." : "Added.") + sent, sent ? 5000 : 2500);
   }, rec ? "Save" : coll === "leave" ? "Add leave" : "Add");
+
+  // on-call: picking someone from the directory fills in their extension
+  const who = $('#modalBody [data-k="officer"]'), contact = $('#modalBody [data-k="contact"]');
+  if (who && contact) who.addEventListener("change", () => {
+    const p = state.data.staff.find(x => x.name === who.value.trim());
+    if (p && p.ext && !contact.value.trim()) contact.value = "Ext " + p.ext;
+  });
 }
 
 async function delRec(coll, id) {
@@ -1077,7 +1060,7 @@ function showTab(id, scroll = true) {
 
 document.addEventListener("click", e => {
   const add = e.target.closest("[data-add]");
-  if (add) return openEditor(add.dataset.add, null);
+  if (add) return openEditor(add.dataset.add, null, add.dataset.date ? { date: add.dataset.date } : {});
   const ed = e.target.closest("[data-edit]");
   if (ed) return openEditor(ed.dataset.coll, ed.dataset.edit);
   const dl = e.target.closest("[data-del]");
@@ -1444,7 +1427,7 @@ async function openNotifDialog() {
         <option value="urgent" ${prefs.ann === "urgent" ? "selected" : ""}>Urgent announcements only</option>
         <option value="none" ${prefs.ann === "none" ? "selected" : ""}>None</option>
       </select></div>
-    <div class="field"><label class="chk"><input type="checkbox" id="npRoster" ${prefs.roster ? "checked" : ""}> Duty roster and on-call changes</label></div>
+    <div class="field"><label class="chk"><input type="checkbox" id="npRoster" ${prefs.roster ? "checked" : ""}> On-call roster changes</label></div>
     ${isAdmin ? '<p class="small">As an administrator you are also notified when someone registers for access.</p>' : ""}
     ${!state.pushReady && isAdmin ? '<div class="msg info">The server part is not set up yet (FCM_SERVICE_ACCOUNT script property), so nothing will be sent until it is.</div>' : ""}
     <p class="small">Notifications arrive even when the portal is closed. On a computer, the browser needs to be running.

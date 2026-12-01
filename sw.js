@@ -4,9 +4,9 @@
       (all staff data) are never stored, so a lost phone holds no clinic data.
    2. Shows push notifications (Firebase Cloud Messaging) when the portal is
       closed or in the background, and opens the right page when one is tapped. */
-const CACHE = "kkmeru-shell-v3";
+const CACHE = "kkmeru-shell-v4";
 const SHELL = ["./", "./index.html", "./styles.css", "./app.js", "./config.js", "./boot-check.js",
-  "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/badge-72.png"];
+  "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/badge-72.png", "./icons/logo-sm.png", "./icons/logo.png"];
 
 /* ---------- push notifications ---------- */
 try { importScripts("./config.js"); } catch (e) {}

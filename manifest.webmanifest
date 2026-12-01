@@ -7,8 +7,8 @@
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#00539b",
-  "theme_color": "#00539b",
+  "background_color": "#FFFFFF",
+  "theme_color": "#0E3157",
   "lang": "en",
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
@@ -16,7 +16,7 @@
     { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "shortcuts": [
-    { "name": "Duty Roster", "url": "./?tab=roster", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "On-call roster", "url": "./?tab=roster", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
     { "name": "Staff Directory", "url": "./?tab=dir", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
     { "name": "Announcements", "url": "./?tab=announce", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
   ]

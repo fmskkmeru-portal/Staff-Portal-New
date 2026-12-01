@@ -8,7 +8,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://fcmregistrations.googleapis.com https://firebaseinstallations.googleapis.com https://script.google.com https://script.googleusercontent.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://*.firebaseapp.com; base-uri 'self'; form-action 'self'; object-src 'none'">
 <meta name="referrer" content="same-origin">
 <meta name="robots" content="noindex, nofollow">
-<meta name="description" content="Staff portal for Klinik Kesihatan Meru, Klang: duty roster, notices, documents and staff directory.">
+<meta name="description" content="Staff portal for Klinik Kesihatan Meru, Klang: on-call roster, notices, documents and staff directory.">
 <meta name="theme-color" content="#0E3157">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
@@ -30,12 +30,9 @@
 <!-- ==================== SIGN-IN ==================== -->
 <div id="loginScreen">
   <div class="login-side">
-    <div class="brandmark lg">KKM</div>
-    <h1>Klinik Kesihatan Meru</h1>
-    <p>Staff portal for the duty roster, notices, documents and staff contacts.</p>
-    <div class="login-shifts" aria-hidden="true">
-      <span class="shift pagi">Pagi</span><span class="shift petang">Petang</span><span class="shift malam">Malam</span>
-    </div>
+    <div class="login-logo"><img src="icons/logo.png" alt="Klinik Kesihatan Meru — Sihat Bersama, Sejahtera Semua" width="900" height="656"></div>
+    <h1 class="sr-only">Klinik Kesihatan Meru staff portal</h1>
+    <p>Staff portal for the on-call roster, notices, documents and staff contacts.</p>
   </div>
   <div class="login-card">
     <div class="login-body" id="panelLoading">
@@ -158,10 +155,10 @@
 <header class="topbar">
   <div class="wrap topbar-in">
     <button type="button" class="brand" data-tab="home" aria-label="Today">
-      <span class="brandmark">KKM</span>
+      <img class="brand-logo" src="icons/logo-sm.png" alt="" width="250" height="112">
       <span class="brand-text"><strong>KK Meru</strong><span>Staff portal</span></span>
     </button>
-    <nav class="topnav" aria-label="Sections"><button type="button" data-tab="home">Today</button><button type="button" data-tab="announce">Notices</button><button type="button" data-tab="roster">Roster</button><button type="button" data-tab="forms">Documents</button><button type="button" data-tab="dir">Directory</button><button type="button" data-tab="accounts" id="navAccounts" hidden>Staff accounts <span class="badge" id="pendBadge" hidden></span></button></nav>
+    <nav class="topnav" aria-label="Sections"><button type="button" data-tab="home">Today</button><button type="button" data-tab="announce">Notices</button><button type="button" data-tab="roster">On call</button><button type="button" data-tab="forms">Documents</button><button type="button" data-tab="dir">Directory</button><button type="button" data-tab="accounts" id="navAccounts" hidden>Staff accounts <span class="badge" id="pendBadge" hidden></span></button></nav>
     <div class="top-actions">
       <button type="button" class="iconbtn" id="notifBtn" aria-label="Notifications" title="Notifications"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg></button>
       <div class="menu-wrap">
@@ -192,18 +189,23 @@
           </div>
           <p class="board-hello" id="bdHello"></p>
         </div>
-        <div class="lanes" id="lanes"></div>
-        <div class="board-foot">
-          <div class="bf-item"><span class="bf-label">On call</span><span id="bfOncall">—</span></div>
-          <div class="bf-item"><span class="bf-label">Away today</span><span id="bfAway">—</span></div>
-          <button type="button" class="bf-link" data-tab="roster">Full roster</button>
+        <div class="oc-board">
+          <div class="oc-today">
+            <span class="bf-label">On call today</span>
+            <div id="ocToday"></div>
+          </div>
+          <div class="oc-side">
+            <div><span class="bf-label">Tomorrow</span><p id="ocTomorrow">—</p></div>
+            <div><span class="bf-label">Away today</span><p id="bfAway">—</p></div>
+            <button type="button" class="bf-link" data-tab="roster">Full on-call roster</button>
+          </div>
         </div>
       </div>
     </div>
 
     <div class="wrap page-body">
       <div class="banner push-prompt" id="pushPrompt" hidden>
-        <p><strong>Get notices on this device.</strong> Urgent notices and roster changes arrive even when the portal is closed.</p>
+        <p><strong>Get notices on this device.</strong> Urgent notices and on-call changes arrive even when the portal is closed.</p>
         <span class="row-actions"><button type="button" class="btn sm" id="pushPromptOn">Turn on</button>
           <button type="button" class="btn sm ghost" id="pushPromptLater">Not now</button></span>
       </div>
@@ -245,34 +247,26 @@
     </div>
   </section>
 
-  <!-- ============ ROSTER ============ -->
+  <!-- ============ ON-CALL ROSTER ============ -->
   <section class="page" id="roster" hidden>
     <div class="wrap page-body">
       <div class="page-head">
-        <div><h1>Duty roster</h1>
-          <p class="legend"><span class="shift pagi">Pagi</span> 8 am to 5 pm <span class="shift petang">Petang</span> 2 pm to 10 pm <span class="shift malam">Malam</span> 10 pm to 8 am</p></div>
+        <div><h1>On-call roster</h1><p>Who is on call each day, and who is on leave.</p></div>
         <div class="row-actions">
           <button type="button" class="btn ghost" id="printBtn">Print</button>
-          <button type="button" class="btn" data-add="roster" data-admin hidden>Add to roster</button>
+          <button type="button" class="btn" data-add="oncall" data-admin hidden>Add on-call</button>
         </div>
       </div>
-      <div class="toolbar"><div class="chips" id="rosterChips" role="group" aria-label="Filter by unit"></div></div>
-      <div class="panel">
-        <p class="scroll-hint">Swipe sideways to see the whole week.</p>
-        <div class="tbl-scroll">
-          <table class="roster-table">
-            <thead><tr id="rosterHead"></tr></thead>
-            <tbody id="rosterBody"></tbody>
-          </table>
-        </div>
-      </div>
-
-      <div class="two-col">
+      <div class="two-col oc-cols">
         <div>
-          <div class="sec-head"><h2>On call</h2><button type="button" class="btn sm" data-add="oncall" data-admin hidden>Add on-call</button></div>
-          <div class="list" id="oncallList"></div>
+          <div class="sec-head"><h2>Next 14 days</h2></div>
+          <div class="list days" id="oncallList"></div>
+          <div id="oncallLaterWrap" hidden>
+            <div class="sec-head"><h2>Later</h2></div>
+            <div class="list days" id="oncallLater"></div>
+          </div>
         </div>
-        <div>
+        <div class="leave-col">
           <div class="sec-head"><h2>Leave</h2><button type="button" class="btn sm" data-add="leave" id="addLeaveBtn">Add my leave</button></div>
           <div class="list" id="leaveList"></div>
         </div>
@@ -371,7 +365,7 @@
   <div class="wrap">Klinik Kesihatan Meru, Jalan Kenangan, 41050 Klang, Selangor. For clinic staff only. No patient data.</div>
 </footer>
 
-<nav class="bottomnav" aria-label="Sections"><button type="button" data-tab="home"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4z"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span>Today</span></button><button type="button" data-tab="announce"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h3l6 5V5L7 10z"/><path d="M17 9a4 4 0 0 1 0 6"/></svg><span>Notices</span></button><button type="button" data-tab="roster"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v15H3z"/><path d="M3 10h18M9 10v10M15 10v10"/></svg><span>Roster</span></button><button type="button" data-tab="forms"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg><span>Documents</span></button><button type="button" data-tab="dir"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c1.8.7 3 2.4 3.5 5.2"/></svg><span>Directory</span></button></nav>
+<nav class="bottomnav" aria-label="Sections"><button type="button" data-tab="home"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4z"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span>Today</span></button><button type="button" data-tab="announce"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h3l6 5V5L7 10z"/><path d="M17 9a4 4 0 0 1 0 6"/></svg><span>Notices</span></button><button type="button" data-tab="roster"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg><span>On call</span></button><button type="button" data-tab="forms"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg><span>Documents</span></button><button type="button" data-tab="dir"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c1.8.7 3 2.4 3.5 5.2"/></svg><span>Directory</span></button></nav>
 </div><!-- /#app -->
 
 <!-- ==================== EDIT DIALOG ==================== -->

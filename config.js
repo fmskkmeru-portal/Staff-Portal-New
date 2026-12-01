@@ -18,10 +18,10 @@ self.PORTAL_CONFIG = {
 
   // Push notifications: Firebase console → Project settings → Cloud Messaging →
   // Web configuration → Web Push certificates → Generate key pair → copy the key
-  vapidKey: "PASTE_WEB_PUSH_KEY",
+  vapidKey: "BD3brMt6Sjjal05TeCvyIe9UschkK18dOhghdHPxb2fS-_WqLx_Knj86GK1QDuxDUQN72uP2h-EZAhG-FWpNLrQ",
 
   // Apps Script → Deploy → Manage deployments → Web app URL (ends with /exec)
-  apiUrl: "PASTE_APPS_SCRIPT_WEB_APP_URL",
+  apiUrl: "https://script.google.com/macros/s/AKfycbwk8Sv8H105LBtTg-Rnyiro8e4t-IKJpphsYg0dxxI_e7HbzXgzy5mFnWaVy1cDxEYZ5A/exec",
 
   // Choices offered on the registration form (staff can also type "Other").
   // Edit freely — changing these lists does not change anyone's saved details.

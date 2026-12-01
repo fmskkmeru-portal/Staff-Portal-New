@@ -32,16 +32,12 @@ const CONFIGURED = !looksUnset(CFG.apiUrl) && CFG.firebase && !looksUnset(CFG.fi
 const state = {
   user: null,          // {email, name, role}
   data: null,          // all content collections
-  version: null,       // server data version (conflict detection)
+  version: null,
   loadedAt: 0,
-  dirty: false,
-  editing: false,
   users: [],
   pendingCount: 0,
   pendingReg: null,
   pushReady: false,    // server has FCM_SERVICE_ACCOUNT
-  notifyAnn: new Set(),// announcement ids to push when the admin saves
-  rosterSnap: "",      // roster + on-call as last saved, to spot changes    // {name, unit} typed on the Register form, sent once the login exists
   loginNotice: null
 };
 
@@ -95,7 +91,6 @@ async function api(action, payload = {}) {
       { status: body.status, code: body.code, emailVerified: body.emailVerified });
     if (body.status === 401 && state.user) {        // token revoked or expired on the server side
       state.loginNotice = body.error;
-      state.dirty = false;
       signOut(auth);
     }
     throw err;
@@ -118,9 +113,8 @@ function showLoading(text) {
 }
 function showLogin() {
   closeAllDialogs();
-  setEditing(false);
   showPanel("panelLogin");
-  $("#loginFoot").textContent = "For authorised clinic staff only. Sign-ins and changes are logged.";
+  $("#loginFoot").textContent = "For clinic staff only. Sign-ins and changes are logged.";
   setMsg($("#loginMsg"), state.loginNotice, "err");
   state.loginNotice = null;
   showInstallHint();
@@ -155,7 +149,7 @@ $("#panelLogin").addEventListener("submit", async ev => {
   } catch (e) {
     setMsg(msg, authMsg(e), "err");
   } finally {
-    btn.disabled = false; btn.textContent = "Log In";
+    btn.disabled = false; btn.textContent = "Log in";
   }
 });
 
@@ -396,21 +390,21 @@ $("#verifyLogout").addEventListener("click", () => signOut(auth));
    STARTUP
    ========================================================================== */
 function boot() {
-if (!CONFIGURED) {
-  // config.js still has its placeholders: there is nothing to sign in to
-  showPanel("panelSetup");
-  $("#loginFoot").textContent = "Portal KK Meru";
-} else {
+  if (!CONFIGURED) {
+    // config.js still has its placeholders: there is nothing to sign in to
+    showPanel("panelSetup");
+    $("#loginFoot").textContent = "Portal KK Meru";
+    return;
+  }
   showLoading("Checking sign-in…");
   onAuthStateChanged(auth, user => {
     if (!user) {
-      state.user = null; state.data = null; state.dirty = false;
+      state.user = null; state.data = null;
       showLogin();
       return;
     }
     if (!state.user) startSession();
   });
-}
 }
 
 async function startSession() {
@@ -449,54 +443,70 @@ async function loadData() {
   state.data = d.data;
   state.version = d.version;
   state.loadedAt = Date.now();
-  state.dirty = false;
-  state.notifyAnn.clear();
-  state.rosterSnap = rosterSnapshot();
 }
-const rosterSnapshot = () => state.data ? JSON.stringify([state.data.roster, state.data.oncall]) : "";
+
+const isAdmin = () => !!(state.user && state.user.role === "admin");
 
 function enterApp() {
   $("#loginScreen").hidden = true;
   $("#app").hidden = false;
-  const isAdmin = state.user.role === "admin";
-  $("#whoName").textContent = state.user.name;
-  $("#whoRole").textContent = isAdmin ? "Admin" : "Staff";
-  $("#adminLinks").hidden = !isAdmin;
-  $("#navAccounts").hidden = !isAdmin;
+  const admin = isAdmin();
+  $$("[data-admin]").forEach(el => el.hidden = !admin);
+  $("#navAccounts").hidden = !admin;
+  $("#menuAccounts").hidden = !admin;
+  updateWho();
   updatePendingIndicators();
-  $("#footMode").textContent = "Signed in securely";
   renderQuickLinks();
-  setEditing(false);
+  renderAll();
   showTab(tabFromUrl() || "home", false);
   refreshPushSilently();
   updatePushPrompt();
 }
 
+function updateWho() {
+  const u = state.user;
+  $("#whoName").textContent = u.name;
+  $("#whoRole").textContent = (u.jawatan ? u.jawatan + ", " : "") + (isAdmin() ? "administrator" : "staff");
+  $("#meInitials").textContent = initials(u.name) || "–";
+}
+
 function updatePendingIndicators() {
-  const n = state.user && state.user.role === "admin" ? state.pendingCount : 0;
+  const n = isAdmin() ? state.pendingCount : 0;
   $("#pendBadge").hidden = !n;
   $("#pendBadge").textContent = n;
   $("#pendingNotice").hidden = !n;
-  $("#pendingNoticeText").textContent = n === 1 ? "1 person is waiting for approval to use the portal."
-                                                : n + " people are waiting for approval to use the portal.";
+  $("#pendingNoticeText").textContent = n === 1 ? "1 person is waiting for you to approve their registration."
+                                                : n + " people are waiting for you to approve their registration.";
 }
 
 async function doLogout() {
-  if (state.dirty && !confirm("You have unsaved changes. Log out anyway?")) return;
-  state.dirty = false;
   // so the next person on a shared computer does not receive this account's notifications
   if (ls.get(PUSH_KEY)) await disablePush().catch(() => {});
   await signOut(auth);            // onAuthStateChanged shows the sign-in screen
 }
 $("#logoutBtn").addEventListener("click", doLogout);
 
+/* account menu */
+const menu = $("#userMenu"), menuBtn = $("#menuBtn");
+function closeMenu() { menu.hidden = true; menuBtn.setAttribute("aria-expanded", "false"); }
+menuBtn.addEventListener("click", e => {
+  e.stopPropagation();
+  const open = menu.hidden;
+  menu.hidden = !open;
+  menuBtn.setAttribute("aria-expanded", String(open));
+});
+document.addEventListener("click", e => {
+  if (!menu.hidden && (!e.target.closest(".menu-wrap") || e.target.closest(".menu button"))) closeMenu();
+});
+
 /* Refresh quietly when the app comes back to the foreground after a while,
    so a phone left open overnight shows today's roster, not yesterday's. */
 document.addEventListener("visibilitychange", async () => {
-  if (document.visibilityState !== "visible" || !state.user) return;
-  if (state.editing || state.dirty || Date.now() - state.loadedAt < 5 * 60 * 1000) return;
+  if (document.visibilityState !== "visible" || !state.user || modalOpen()) return;
+  if (Date.now() - state.loadedAt < 5 * 60 * 1000) { renderAll(); return; }
   try { await loadData(); renderAll(); } catch (e) { /* api() handles expired sessions */ }
 });
+
 
 /* ============================================================================
    INSTALL TO HOME SCREEN
@@ -554,6 +564,7 @@ function openModal(title, html, onSave, saveLabel = "Save") {
   if (first) setTimeout(() => first.focus(), 50);
 }
 function closeModal() { $("#modal").classList.remove("open"); modalOnSave = null; }
+const modalOpen = () => $("#modal").classList.contains("open") || $("#pwModal").classList.contains("open");
 function closeAllDialogs() { closeModal(); $("#pwModal").classList.remove("open"); }
 
 $("#modalCancel").addEventListener("click", closeModal);
@@ -592,9 +603,9 @@ $("#accountBtn").addEventListener("click", () => {
     if (res.error) { profileError(res); return true; }
     const r = await api("updateMyProfile", res.profile);
     state.user = r.user;
-    $("#whoName").textContent = state.user.name;
-    toast("Your details have been updated.");
-    if (!state.dirty) loadData().then(renderAll).catch(() => {});   // directory picks up the change
+    updateWho();
+    toast("Your details have been saved.");
+    loadData().then(renderAll).catch(() => {});   // the directory picks up the change
   }, "Save my details");
 });
 
@@ -684,187 +695,384 @@ $("#pwForm").addEventListener("submit", async ev => {
 });
 
 /* ============================================================================
-   EDIT MODE
-   ========================================================================== */
-function setEditing(on) {
-  state.editing = !!(on && state.user && state.user.role === "admin");
-  document.body.classList.toggle("editing", state.editing);
-  $("#editToggle").textContent = state.editing ? "Exit edit mode" : "Edit mode";
-  if (!state.dirty) $("#saveState").textContent = "";
-  renderAll();
-}
-$("#editToggle").addEventListener("click", () => {
-  if (state.editing && state.dirty && !confirm("You have unsaved changes. Leave edit mode anyway? (They stay on screen until you save or discard.)")) return;
-  setEditing(!state.editing);
-});
-
-function markDirty() {
-  state.dirty = true;
-  $("#saveState").textContent = "Unsaved changes";
-}
-
-$("#saveBtn").addEventListener("click", async () => {
-  if (!state.dirty) { toast("Nothing to save."); return; }
-  const ids = state.data.announcements.map(a => a.id);
-  const notify = { announcements: [...state.notifyAnn].filter(id => ids.includes(id)), roster: false };
-  if (rosterSnapshot() !== state.rosterSnap) {
-    notify.roster = confirm("The duty roster or on-call list has changed.\n\nSend a “roster updated” notification to staff phones and laptops?");
-  }
-  const btn = $("#saveBtn");
-  btn.disabled = true;
-  $("#saveState").textContent = "Saving…";
-  try {
-    const r = await api("saveData", { data: state.data, version: state.version, notify });
-    state.version = r.version;
-    state.loadedAt = Date.now();
-    state.dirty = false;
-    state.notifyAnn.clear();
-    state.rosterSnap = rosterSnapshot();
-    state.pushReady = !!r.pushReady;
-    $("#saveState").textContent = "All changes saved";
-    const wanted = notify.announcements.length || notify.roster;
-    toast(!wanted ? "Saved."
-      : r.pushed ? `Saved — notification sent to ${r.pushed} device${r.pushed === 1 ? "" : "s"}.`
-      : r.pushReady ? "Saved. (No devices have notifications switched on yet.)"
-      : "Saved. Notifications are not set up on the server yet.", 5000);
-    renderAnn();
-  } catch (e) {
-    $("#saveState").textContent = "Save failed";
-    toast(e.message, 6000);
-  } finally {
-    btn.disabled = false;
-  }
-});
-
-$("#exportBtn").addEventListener("click", () => {
-  const blob = new Blob([JSON.stringify(state.data, null, 2)], { type: "application/json" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = "kk-meru-data-" + new Date().toISOString().slice(0, 10) + ".json";
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-});
-
-$("#discardBtn").addEventListener("click", async () => {
-  if (!confirm("Discard all unsaved changes and reload the saved version?")) return;
-  try {
-    await loadData();
-    $("#saveState").textContent = "";
-    renderAll();
-    toast("Reloaded the saved version.");
-  } catch (e) { toast(e.message, 4500); }
-});
-
-window.addEventListener("beforeunload", e => { if (state.dirty) { e.preventDefault(); e.returnValue = ""; } });
-
-/* ============================================================================
-   CONTENT EDITOR (schemas drive the dialog)
+   CONTENT
+   ----------------------------------------------------------------------------
+   Every change is saved the moment its dialog is saved — there is no separate
+   edit mode. Administrators can change everything; staff can add, change and
+   delete only their own leave. The server enforces the same rules.
    ========================================================================== */
 const SHIFTS = [["pagi", "Pagi"], ["petang", "Petang"], ["malam", "Malam"], ["cuti", "Cuti"]];
 const SHIFT_LABEL = { pagi: "Pagi", petang: "Petang", malam: "Malam", cuti: "Cuti" };
+const SHIFT_TIME = { pagi: "8 am to 5 pm", petang: "2 pm to 10 pm", malam: "10 pm to 8 am" };
 const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const TAGS = [["urgent", "Urgent"], ["circular", "Circular"], ["notice", "Notice"], ["event", "Event"]];
+const TAG_LABEL = Object.fromEntries(TAGS);
+const LEAVE_TYPES = ["Cuti Tahunan", "Cuti Sakit", "Cuti Kecemasan", "Cuti Bersalin", "Cuti Ganti", "Kursus / Tugas Luar"];
+const DOC_CATS = ["Administrative Forms", "Clinical SOP", "MOH Guidelines", "Infection Control", "Pharmacy & Stores"];
+const ICON_EDIT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>';
+const ICON_DEL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>';
 
+/* ---------- dates (ISO "2026-12-01" in the sheet; older free-text dates still show) ---------- */
+const pad = n => String(n).padStart(2, "0");
+const isoOf = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const todayISO = () => isoOf(new Date());
+const isISO = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ""));
+const parseISO = s => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+const addDays = (iso, n) => { const d = parseISO(iso); d.setDate(d.getDate() + n); return isoOf(d); };
+const fmtDate = (s, o = { day: "numeric", month: "short", year: "numeric" }) =>
+  isISO(s) ? parseISO(s).toLocaleDateString("en-GB", o) : String(s || "");
+const fmtRange = l => {
+  if (!isISO(l.start)) return l.dates || "";
+  const end = l.end || l.start;
+  if (end === l.start) return fmtDate(l.start, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+  return fmtDate(l.start, { day: "numeric", month: "short" }) + " to " + fmtDate(end);
+};
+const onLeave = (l, iso) => isISO(l.start) && l.start <= iso && iso <= (l.end || l.start);
+const todayIdx = () => (new Date().getDay() + 6) % 7;   // Monday = 0
+const whenBox = iso => isISO(iso)
+  ? `<div class="when"><strong>${parseISO(iso).getDate()}</strong><span>${parseISO(iso).toLocaleDateString("en-GB", { month: "short" })}</span></div>`
+  : "";
+const firstName = n => String(n || "").replace(/^(Dr\.?|Prof\.?|Pn\.?|En\.?|Tn\.?|Cik)\s+/i, "")
+  .split(/\s+(?:bin|binti|bt\.?|b\.|a\/l|a\/p)\s+/i)[0];
+
+/* ---------- who may change what (the server checks this again) ---------- */
+const linkedRow = (coll, rec) => coll === "staff" && String(rec.id).startsWith("acc-");
+function canChange(coll, rec) {
+  if (isAdmin()) return !linkedRow(coll, rec);
+  return coll === "leave" && !!rec.owner && rec.owner === state.user.email;
+}
+function acts(coll, rec) {
+  if (!canChange(coll, rec)) return "";
+  return `<span class="icon-act">
+    <button type="button" data-coll="${coll}" data-edit="${esc(rec.id)}" aria-label="Edit" title="Edit">${ICON_EDIT}</button>
+    <button type="button" class="del" data-coll="${coll}" data-del="${esc(rec.id)}" aria-label="Delete" title="Delete">${ICON_DEL}</button>
+  </span>`;
+}
+
+/* ---------- filters ---------- */
+const ui = { annTag: "", rosterUnit: "", docCat: "", dirUnit: "" };
+function renderChips(el, values, key, allLabel, labels = {}) {
+  const cur = values.includes(ui[key]) ? ui[key] : "";
+  ui[key] = cur;
+  el.innerHTML = [["", allLabel], ...values.map(v => [v, labels[v] || v])]
+    .map(([v, l]) => `<button type="button" data-chip="${key}" data-val="${esc(v)}" aria-pressed="${v === cur}">${esc(l)}</button>`).join("");
+}
+const uniq = list => [...new Set(list.filter(Boolean))].sort((a, b) => a.localeCompare(b));
+
+/* ============================================================================
+   RENDERING
+   ========================================================================== */
+function renderAll() {
+  if (!state.data || !state.user) return;
+  renderBoard(); renderUrgent(); renderHomeAnn(); renderHomeLeave();
+  renderAnn(); renderRoster(); renderOncall(); renderLeave(); renderDocs(); renderDir(); renderUnitExt();
+  $("#addLeaveBtn").textContent = isAdmin() ? "Add leave" : "Add my leave";
+}
+
+/* ---------- the duty board ---------- */
+function renderBoard() {
+  const now = new Date(), t = todayIdx(), today = todayISO();
+  $("#bdWeekday").textContent = now.toLocaleDateString("en-GB", { weekday: "long" });
+  $("#bdDate").textContent = now.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+  const h = now.getHours();
+  $("#bdHello").textContent = (h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening") + ", " + firstName(state.user.name) + ".";
+
+  $("#lanes").innerHTML = ["pagi", "petang", "malam"].map(sh => {
+    const people = state.data.roster.filter(r => r.d[t] === sh);
+    return `<div class="lane ${sh}">
+      <div class="lane-head"><strong>${SHIFT_LABEL[sh]}</strong><span>${SHIFT_TIME[sh]}</span></div>
+      ${people.length ? `<div class="tags">${people.map(p =>
+        `<span class="tag-person" title="${esc(p.unit)}${p.ext ? ", ext " + esc(p.ext) : ""}"><i>${esc(initials(p.name))}</i>${esc(p.name)}</span>`).join("")}</div>`
+        : '<p class="lane-empty">No one rostered</p>'}
+    </div>`;
+  }).join("");
+
+  const oc = state.data.oncall.filter(o => isISO(o.date)).sort((a, b) => a.date.localeCompare(b.date));
+  const tOc = oc.find(o => o.date === today), next = oc.find(o => o.date > today);
+  $("#bfOncall").textContent = tOc ? tOc.officer + (tOc.contact ? ", " + tOc.contact : "")
+    : next ? "Next: " + next.officer + " on " + fmtDate(next.date, { weekday: "short", day: "numeric", month: "short" })
+    : "Not listed";
+  const away = state.data.leave.filter(l => onLeave(l, today)).map(l => l.name);
+  $("#bfAway").textContent = away.length ? away.join(", ") : "No one";
+}
+
+/* ---------- notices ---------- */
+const annSorted = () => state.data.announcements.slice().sort((a, b) =>
+  ((b.pinned ? 1 : 0) - (a.pinned ? 1 : 0)) || (isISO(a.date) && isISO(b.date) ? b.date.localeCompare(a.date) : 0));
+
+function noticeHTML(a, short) {
+  const text = short && a.text && a.text.length > 170 ? a.text.slice(0, 165).trim() + "…" : a.text;
+  return `<div class="item notice ${esc(a.tag)}">
+    <div class="main">
+      <div class="n-meta"><span class="n-type">${esc(TAG_LABEL[a.tag] || a.tag)}</span>
+        ${a.date ? `<span>${esc(fmtDate(a.date))}</span>` : ""}${a.pinned ? '<span class="pin">Pinned</span>' : ""}</div>
+      <p class="title">${esc(a.title)}</p>
+      ${text ? `<p class="body">${esc(text)}</p>` : ""}
+    </div>${short ? "" : acts("announcements", a)}
+  </div>`;
+}
+
+function renderUrgent() {
+  const u = annSorted().find(a => a.tag === "urgent" && a.pinned);
+  $("#urgentBanner").innerHTML = u ? `<div class="banner urgent" data-tab="announce" role="link" tabindex="0">
+      <strong>${esc(u.title)}</strong>${esc((u.text || "").split("\n")[0].slice(0, 200))}</div>` : "";
+}
+
+function renderHomeAnn() {
+  const sorted = annSorted(), shown = sorted.find(a => a.tag === "urgent" && a.pinned);   // already in the banner
+  const list = sorted.filter(a => a !== shown);
+  $("#homeAnn").innerHTML = list.slice(0, 4).map(a => noticeHTML(a, true)).join("")
+    || '<div class="empty">No notices yet.</div>';
+}
+
+function renderAnn() {
+  renderChips($("#annChips"), TAGS.map(t => t[0]).filter(t => state.data.announcements.some(a => a.tag === t)), "annTag", "All", TAG_LABEL);
+  const q = $("#annSearch").value.trim().toLowerCase();
+  const rows = annSorted().filter(a => !ui.annTag || a.tag === ui.annTag)
+    .filter(a => !q || (a.title + " " + a.text).toLowerCase().includes(q));
+  $("#annList").innerHTML = rows.map(a => noticeHTML(a, false)).join("")
+    || `<div class="empty">${q || ui.annTag ? "No notices match." : "No notices yet."}</div>`;
+}
+$("#annSearch").addEventListener("input", renderAnn);
+
+/* ---------- leave ---------- */
+function leaveItem(l, short) {
+  const today = onLeave(l, todayISO());
+  return `<div class="item${today ? " today" : ""}">
+    ${whenBox(l.start)}
+    <div class="main"><p class="title">${esc(l.name)}${today ? '<span class="pill">Away today</span>' : ""}</p>
+      <p class="sub">${esc(l.type)}, ${esc(fmtRange(l))}</p></div>
+    ${short ? "" : acts("leave", l)}
+  </div>`;
+}
+function renderHomeLeave() {
+  const t = todayISO(), until = addDays(t, 14);
+  const rows = state.data.leave.filter(l => isISO(l.start) && (l.end || l.start) >= t && l.start <= until)
+    .sort((a, b) => a.start.localeCompare(b.start));
+  $("#homeLeave").innerHTML = rows.map(l => leaveItem(l, true)).join("") || '<div class="empty">No leave recorded for the next two weeks.</div>';
+}
+function renderLeave() {
+  const t = todayISO();
+  const dated = state.data.leave.filter(l => isISO(l.start) && (l.end || l.start) >= t).sort((a, b) => a.start.localeCompare(b.start));
+  const older = state.data.leave.filter(l => !isISO(l.start));
+  $("#leaveList").innerHTML = [...dated, ...older].map(l => leaveItem(l)).join("")
+    || '<div class="empty">No current or upcoming leave. Record yours with “Add my leave”.</div>';
+}
+
+/* ---------- roster & on call ---------- */
+function renderRoster() {
+  const t = todayIdx();
+  renderChips($("#rosterChips"), uniq(state.data.roster.map(r => r.unit)), "rosterUnit", "All units");
+  $("#rosterHead").innerHTML = "<th>Staff</th>" + DAY_NAMES.map((d, i) => `<th class="${i === t ? "today" : ""}">${d}${i === t ? " (today)" : ""}</th>`).join("")
+    + (isAdmin() ? "<th></th>" : "");
+  const rows = state.data.roster.filter(r => !ui.rosterUnit || r.unit === ui.rosterUnit);
+  $("#rosterBody").innerHTML = rows.map(r => `<tr>
+      <td><strong>${esc(r.name)}</strong><span>${esc(r.unit)}${r.ext ? ", ext " + esc(r.ext) : ""}</span></td>
+      ${r.d.map((v, i) => `<td class="${i === t ? "today" : ""}"><span class="shift ${esc(v)}">${esc(SHIFT_LABEL[v] || v)}</span></td>`).join("")}
+      ${isAdmin() ? `<td>${acts("roster", r)}</td>` : ""}
+    </tr>`).join("") || `<tr><td colspan="9" class="empty">No one on the roster yet.</td></tr>`;
+}
+
+function renderOncall() {
+  const t = todayISO();
+  const dated = state.data.oncall.filter(o => isISO(o.date) && o.date >= t).sort((a, b) => a.date.localeCompare(b.date));
+  const older = state.data.oncall.filter(o => !isISO(o.date));
+  $("#oncallList").innerHTML = [...dated, ...older].map(o => `<div class="item${o.date === t ? " today" : ""}">
+      ${whenBox(o.date)}
+      <div class="main"><p class="title">${esc(o.officer)}${o.date === t ? '<span class="pill">Today</span>' : ""}</p>
+        <p class="sub">${isISO(o.date) ? esc(fmtDate(o.date, { weekday: "long" })) : esc(o.date)}${o.contact ? ", " + esc(o.contact) : ""}</p></div>
+      ${acts("oncall", o)}
+    </div>`).join("") || '<div class="empty">No upcoming on-call dates.</div>';
+}
+$("#printBtn").addEventListener("click", () => window.print());
+
+/* ---------- documents ---------- */
+function renderDocs() {
+  renderChips($("#docChips"), uniq(state.data.docs.map(d => d.cat)), "docCat", "All");
+  const q = $("#docSearch").value.trim().toLowerCase();
+  const rows = state.data.docs.filter(d => !ui.docCat || d.cat === ui.docCat)
+    .filter(d => !q || (d.name + " " + d.cat).toLowerCase().includes(q));
+  const ext = e => ["pdf", "docx", "xlsx"].includes(e) ? e : "other";
+  $("#docList").innerHTML = rows.map(d => `<div class="item">
+      <div class="ftype ${ext(d.ext)}">${esc(ext(d.ext) === "other" ? "FILE" : d.ext.toUpperCase())}</div>
+      <div class="main"><p class="title">${esc(d.name)}</p>
+        <p class="sub">${esc(d.cat)}${d.upd ? ", updated " + esc(fmtDate(d.upd)) : ""}${d.size ? ", " + esc(d.size) : ""}</p></div>
+      <div class="end">${isHttpUrl(d.url)
+        ? `<a class="btn sm ghost" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Open</a>`
+        : '<span class="meta">No link yet</span>'}${acts("docs", d)}</div>
+    </div>`).join("") || `<div class="empty">${q || ui.docCat ? "No documents match." : "No documents yet."}</div>`;
+}
+$("#docSearch").addEventListener("input", renderDocs);
+
+/* ---------- directory ---------- */
+function renderDir() {
+  renderChips($("#dirChips"), uniq(state.data.staff.map(s => s.unit)), "dirUnit", "All units");
+  const q = $("#dirSearch").value.trim().toLowerCase();
+  const rows = state.data.staff.filter(s => !ui.dirUnit || s.unit === ui.dirUnit)
+    .filter(s => !q || [s.name, s.role, s.unit, s.ext].join(" ").toLowerCase().includes(q))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  $("#dirList").innerHTML = rows.map(s => `<div class="person">
+      <span class="avatar">${esc(initials(s.name))}</span>
+      <div class="who"><div class="n">${esc(s.name)}</div><div class="r">${esc(s.role)}</div>
+        <div class="x">${s.ext ? "Ext " + esc(s.ext) : ""}<span>${s.ext && s.unit ? ", " : ""}${esc(s.unit)}</span></div></div>
+      ${linkedRow("staff", s) ? (isAdmin() ? '<button type="button" class="link" data-tab="accounts" title="Change in Staff accounts">Manage</button>' : "") : acts("staff", s)}
+    </div>`).join("") || `<div class="empty">${q || ui.dirUnit ? "No one matches." : "No staff listed yet."}</div>`;
+}
+$("#dirSearch").addEventListener("input", renderDir);
+
+function renderUnitExt() {
+  $("#unitExt").innerHTML = state.data.unitExt.map(u => `<div class="item">
+      <div class="main"><p class="title">${esc(u.unit)}</p></div>
+      <div class="end"><strong>${esc(u.ext)}</strong>${acts("unitExt", u)}</div>
+    </div>`).join("") || '<div class="empty">No unit extensions listed.</div>';
+}
+
+function renderQuickLinks() {
+  const links = (Array.isArray(CFG.quickLinks) ? CFG.quickLinks : []).filter(l => isHttpUrl(l.url));
+  $("#qlinksWrap").hidden = !links.length;
+  $("#qlinks").innerHTML = links.map(l =>
+    `<a class="qlink" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${l.icon ? `<span aria-hidden="true">${esc(l.icon)}</span>` : ""}${esc(l.label)}</a>`).join("");
+}
+
+/* ============================================================================
+   EDIT DIALOGS (one schema per section)
+   ========================================================================== */
 const SCHEMAS = {
-  announcements: { label: "Announcement", fields: [
+  announcements: { label: "notice", fields: [
     { key: "title", label: "Title", type: "text", required: true },
-    { key: "tag", label: "Category", type: "select", options: [["urgent","Urgent"],["circular","Circular"],["notice","Notice"],["event","Event"]] },
-    { key: "date", label: "Date shown", type: "text", placeholder: "e.g. 10 Nov 2026", defaultValue: () => new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) },
+    { key: "tag", label: "Type", type: "select", options: TAGS },
+    { key: "date", label: "Date", type: "date", def: () => todayISO() },
     { key: "text", label: "Details", type: "textarea" },
-    { key: "pinned", label: "Pin to top of the noticeboard", type: "checkbox" },
-    { key: "notify", label: "🔔 Send a notification to staff phones & laptops when saved", type: "checkbox", transient: true }
+    { key: "pinned", label: "Pin to the top of the notices", type: "checkbox" },
+    { key: "notify", label: "Send a notification to staff phones and laptops", type: "checkbox", transient: true, defNew: true }
   ]},
-  roster: { label: "Roster entry", fields: [
+  roster: { label: "roster entry", fields: [
     { key: "name", label: "Staff name", type: "text", required: true },
     { key: "unit", label: "Unit", type: "text", required: true },
     { key: "ext", label: "Extension", type: "text" },
-    { key: "d", label: "Shifts (Mon–Sun)", type: "shifts" }
+    { key: "d", label: "Shifts", type: "shifts" },
+    { key: "notify", label: "Tell staff the roster has changed", type: "checkbox", transient: true }
   ]},
-  oncall: { label: "On-call entry", fields: [
-    { key: "date", label: "Date", type: "text", required: true, placeholder: "e.g. 12 Nov (Thu)" },
+  oncall: { label: "on-call date", fields: [
+    { key: "date", label: "Date", type: "date", required: true },
     { key: "officer", label: "Medical officer", type: "text", required: true },
-    { key: "contact", label: "Contact", type: "text" }
+    { key: "contact", label: "Contact", type: "text" },
+    { key: "notify", label: "Tell staff the on-call list has changed", type: "checkbox", transient: true }
   ]},
-  leave: { label: "Leave record", fields: [
-    { key: "name", label: "Staff name", type: "text", required: true },
-    { key: "type", label: "Leave type", type: "select", options: ["Cuti Tahunan","Cuti Sakit","Cuti Tanpa Rekod (Kursus)","Cuti Bersalin","Cuti Kecemasan"].map(x => [x, x]) },
-    { key: "dates", label: "Dates", type: "text", placeholder: "e.g. 10 – 14 Nov 2026" }
+  leave: { label: "leave", fields: [
+    { key: "name", label: "Staff name", type: "text", required: true, adminOnly: true },
+    { key: "type", label: "Type of leave", type: "select", options: LEAVE_TYPES.map(x => [x, x]) },
+    { key: "start", label: "First day", type: "date", required: true, def: () => todayISO() },
+    { key: "end", label: "Last day", type: "date", hint: "Leave empty for a single day" }
   ]},
-  docs: { label: "Document", fields: [
+  docs: { label: "document", fields: [
     { key: "name", label: "Document name", type: "text", required: true },
-    { key: "cat", label: "Category", type: "select", options: ["Administrative Forms","Clinical SOP","MOH Guidelines","Infection Control","Pharmacy & Stores"].map(x => [x, x]) },
-    { key: "ext", label: "File type", type: "select", options: [["pdf","PDF"],["docx","Word (docx)"],["xlsx","Excel (xlsx)"],["other","Other"]] },
-    { key: "size", label: "File size", type: "text", placeholder: "e.g. 1.2 MB" },
-    { key: "upd", label: "Last updated", type: "text", placeholder: "e.g. 10 Nov 2026" },
-    { key: "url", label: "Download link (Google Drive share link etc.)", type: "text", placeholder: "https://…", url: true }
+    { key: "cat", label: "Category", type: "select", options: DOC_CATS.map(x => [x, x]) },
+    { key: "ext", label: "File type", type: "select", options: [["pdf", "PDF"], ["docx", "Word"], ["xlsx", "Excel"], ["other", "Other"]] },
+    { key: "url", label: "Link (Google Drive share link or similar)", type: "text", url: true, placeholder: "https://" },
+    { key: "upd", label: "Last updated", type: "date", def: () => todayISO() },
+    { key: "size", label: "File size", type: "text", placeholder: "e.g. 1.2 MB" }
   ]},
-  staff: { label: "Staff member", fields: [
+  staff: { label: "person", fields: [
     { key: "name", label: "Full name", type: "text", required: true },
     { key: "role", label: "Position", type: "text", required: true },
     { key: "unit", label: "Unit", type: "text", required: true },
     { key: "ext", label: "Extension", type: "text" }
   ]},
-  unitExt: { label: "Unit extension", fields: [
-    { key: "unit", label: "Unit / counter", type: "text", required: true },
+  unitExt: { label: "unit extension", fields: [
+    { key: "unit", label: "Unit or counter", type: "text", required: true },
     { key: "ext", label: "Extension", type: "text", required: true }
   ]}
 };
 
 function fieldHtml(f, v) {
+  const star = f.required ? ' <span class="req">*</span>' : "";
   if (f.type === "checkbox")
     return `<div class="field"><label class="chk"><input type="checkbox" data-k="${f.key}" ${v ? "checked" : ""}> ${esc(f.label)}</label></div>`;
   if (f.type === "textarea")
-    return `<div class="field"><label>${esc(f.label)}</label><textarea data-k="${f.key}" maxlength="4000">${esc(v)}</textarea></div>`;
-  if (f.type === "select")
-    return `<div class="field"><label>${esc(f.label)}</label><select data-k="${f.key}">${
-      f.options.map(o => `<option value="${esc(o[0])}" ${String(v) === o[0] ? "selected" : ""}>${esc(o[1])}</option>`).join("")}</select></div>`;
+    return `<div class="field"><label>${esc(f.label)}${star}</label><textarea data-k="${f.key}" maxlength="4000">${esc(v)}</textarea></div>`;
+  if (f.type === "select") {
+    const opts = f.options.some(o => o[0] === v) || !v ? f.options : [...f.options, [v, v]];
+    return `<div class="field"><label>${esc(f.label)}${star}</label><select data-k="${f.key}">${
+      opts.map(o => `<option value="${esc(o[0])}" ${String(v) === o[0] ? "selected" : ""}>${esc(o[1])}</option>`).join("")}</select></div>`;
+  }
+  if (f.type === "date")
+    return `<div class="field"><label>${esc(f.label)}${star}</label><input type="date" data-k="${f.key}" value="${isISO(v) ? v : ""}">${
+      f.hint ? `<span class="cell-sub">${esc(f.hint)}</span>` : ""}${v && !isISO(v) ? `<span class="cell-sub">Previously: ${esc(v)}</span>` : ""}</div>`;
   if (f.type === "shifts")
     return `<div class="field"><label>${esc(f.label)}</label>
       <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:5px;">${
-        DAY_NAMES.map((d, i) => `<div style="text-align:center;"><div class="small" style="margin-bottom:3px;">${d}</div>
-          <select data-shift="${i}" style="padding:5px 2px;font-size:12px;">${
+        DAY_NAMES.map((d, i) => `<div><div class="small" style="text-align:center;margin-bottom:3px;">${d}</div>
+          <select data-shift="${i}" style="padding:7px 2px;font-size:12.5px;" aria-label="${d}">${
             SHIFTS.map(s => `<option value="${s[0]}" ${(v && v[i]) === s[0] ? "selected" : ""}>${s[1]}</option>`).join("")
           }</select></div>`).join("")}</div></div>`;
-  return `<div class="field"><label>${esc(f.label)}</label>
+  return `<div class="field"><label>${esc(f.label)}${star}</label>
     <input type="text" data-k="${f.key}" maxlength="${f.url ? 2000 : 300}" value="${esc(v)}" placeholder="${esc(f.placeholder || "")}"></div>`;
 }
 
 function openEditor(coll, id) {
   const schema = SCHEMAS[coll];
   const rec = id ? state.data[coll].find(r => r.id === id) : null;
-  const html = schema.fields.map(f => {
+  if (id && !rec) { toast("That entry no longer exists."); return; }
+  const fields = schema.fields.filter(f => !f.adminOnly || isAdmin());
+  const html = fields.map(f => {
     let v = rec ? rec[f.key] : "";
-    if (f.transient) v = rec ? state.notifyAnn.has(rec.id) : true;
-    if (!rec && f.type === "shifts") v = ["pagi","pagi","pagi","pagi","pagi","cuti","cuti"];
-    if (!rec && f.defaultValue) v = f.defaultValue();
-    if (!rec && f.type === "select") v = f.options[0][0];
+    if (f.transient) v = rec ? false : !!f.defNew;
+    else if (!rec && f.type === "shifts") v = ["pagi", "pagi", "pagi", "pagi", "pagi", "cuti", "cuti"];
+    else if (!rec && f.def) v = f.def();
+    else if (!rec && f.type === "select") v = f.options[0][0];
     return fieldHtml(f, v);
   }).join("");
-  openModal((rec ? "Edit " : "New ") + schema.label.toLowerCase(), html, () => {
+  const title = rec ? "Edit " + schema.label : coll === "leave" && !isAdmin() ? "Add my leave" : "New " + schema.label;
+
+  openModal(title.charAt(0).toUpperCase() + title.slice(1), html, async () => {
     const out = {};
-    let notifyFlag = null;
-    for (const f of schema.fields) {
+    let notify = false;
+    for (const f of fields) {
       if (f.type === "shifts") { out.d = $$("#modalBody [data-shift]").map(s => s.value); continue; }
-      if (f.transient) { notifyFlag = $(`#modalBody [data-k="${f.key}"]`).checked; continue; }
       const el = $(`#modalBody [data-k="${f.key}"]`);
-      out[f.key] = f.type === "checkbox" ? el.checked : el.value.trim();
-      if (f.required && !out[f.key]) { el.style.borderColor = "var(--red)"; el.focus(); toast(f.label + " is required."); return true; }
-      if (f.url && out[f.key] && !isHttpUrl(out[f.key])) { el.style.borderColor = "var(--red)"; el.focus(); toast("The link must start with https://"); return true; }
+      const v = f.type === "checkbox" ? el.checked : el.value.trim();
+      if (f.transient) { notify = v; continue; }
+      if (f.required && !v) { el.focus(); toast(f.label + " is required."); return true; }
+      if (f.url && v && !isHttpUrl(v)) { el.focus(); toast("The link must start with https://"); return true; }
+      out[f.key] = v;
     }
-    const list = state.data[coll];
-    let id = rec ? rec.id : uid();
-    if (rec) Object.assign(rec, out);
-    else list.unshift(Object.assign({ id }, out));
-    if (notifyFlag !== null) { if (notifyFlag) state.notifyAnn.add(id); else state.notifyAnn.delete(id); }
-    markDirty(); renderAll();
-    toast(rec ? "Updated — remember to Save changes." : "Added — remember to Save changes.");
-  }, rec ? "Update" : "Add");
+    if (coll === "leave" && out.end && out.end < out.start) { toast("The last day must be on or after the first day."); return true; }
+    const item = Object.assign({}, rec || {}, out);
+    const n = coll === "announcements" ? { announce: notify } : (coll === "roster" || coll === "oncall") ? { roster: notify } : undefined;
+    const r = await api("saveItem", { collection: coll, item, notify: n });
+    state.data = r.data; state.version = r.version; state.loadedAt = Date.now();
+    renderAll();
+    const sent = notify ? (r.pushed ? ` Notification sent to ${r.pushed} device${r.pushed === 1 ? "" : "s"}.`
+      : r.pushReady ? " No devices have notifications turned on yet." : " Notifications are not set up yet.") : "";
+    toast((rec ? "Saved." : "Added.") + sent, sent ? 5000 : 2500);
+  }, rec ? "Save" : coll === "leave" ? "Add leave" : "Add");
 }
 
-function delRec(coll, id) {
-  if (!confirm("Delete this entry? (It is removed when you click Save changes.)")) return;
-  state.data[coll] = state.data[coll].filter(r => r.id !== id);
-  state.notifyAnn.delete(id);
-  markDirty(); renderAll();
+async function delRec(coll, id) {
+  const rec = state.data[coll].find(r => r.id === id);
+  const what = rec ? (rec.title || rec.name || rec.officer || rec.unit) : "this entry";
+  if (!confirm(`Delete “${what}”? This cannot be undone.`)) return;
+  try {
+    const r = await api("deleteItem", { collection: coll, id });
+    state.data = r.data; state.version = r.version; state.loadedAt = Date.now();
+    renderAll();
+    toast("Deleted.");
+  } catch (e) { toast(e.message, 5000); }
+}
+
+/* ============================================================================
+   NAVIGATION, CLICKS
+   ========================================================================== */
+function showTab(id, scroll = true) {
+  if (id === "accounts" && !isAdmin()) id = "home";
+  if (!$("#" + id) || !$("#" + id).classList.contains("page")) id = "home";
+  $$(".page").forEach(p => p.hidden = p.id !== id);
+  $$(".topnav [data-tab], .bottomnav [data-tab]").forEach(b =>
+    b.dataset.tab === id ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+  if (id === "accounts") loadAccounts();
+  try { history.replaceState(null, "", id === "home" ? location.pathname : location.pathname + "?tab=" + id); } catch (e) {}
+  if (scroll) window.scrollTo({ top: 0, behavior: "auto" });
 }
 
 document.addEventListener("click", e => {
@@ -874,198 +1082,22 @@ document.addEventListener("click", e => {
   if (ed) return openEditor(ed.dataset.coll, ed.dataset.edit);
   const dl = e.target.closest("[data-del]");
   if (dl) return delRec(dl.dataset.coll, dl.dataset.del);
-  const go = e.target.closest("[data-goto]");
-  if (go) return showTab(go.dataset.goto);
+  const chip = e.target.closest("[data-chip]");
+  if (chip) { ui[chip.dataset.chip] = chip.dataset.val; return renderAll(); }
   const acc = e.target.closest("[data-acc]");
   if (acc) return accountAction(acc.dataset.acc, acc.dataset.email);
+  const go = e.target.closest("[data-tab]");
+  if (go && state.user) return showTab(go.dataset.tab);
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") closeMenu();
+  if (e.key === "Enter" && e.target.matches && e.target.matches(".banner[data-tab]")) showTab(e.target.dataset.tab);
 });
 
-function actions(coll, id) {
-  return `<span class="row-actions admin-only">
-    <button class="btn sm ghost" data-coll="${coll}" data-edit="${esc(id)}">Edit</button>
-    <button class="btn sm danger" data-coll="${coll}" data-del="${esc(id)}">Delete</button></span>`;
-}
+/* "Today" stays today: redraw when the date changes while the portal is open. */
+let shownDay = todayISO();
+setInterval(() => { if (todayISO() !== shownDay) { shownDay = todayISO(); renderAll(); } }, 60000);
 
-/* ============================================================================
-   TABS + CLOCK
-   ========================================================================== */
-$$("nav.mainnav button").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
-function showTab(id, scroll = true) {
-  if (id === "accounts" && (!state.user || state.user.role !== "admin")) id = "home";
-  $$("nav.mainnav button").forEach(b => b.setAttribute("aria-selected", String(b.dataset.tab === id)));
-  $$(".panel").forEach(p => p.hidden = p.id !== id);
-  if (id === "accounts") loadAccounts();
-  if (scroll) window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-}
-$("#printBtn").addEventListener("click", () => window.print());
-
-function tick() {
-  const d = new Date();
-  $("#clock").textContent = d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" })
-    + " · " + d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-}
-tick(); setInterval(tick, 30000);
-
-/* ============================================================================
-   RENDERING
-   ========================================================================== */
-const todayIdx = () => (new Date().getDay() + 6) % 7;   // Monday = 0
-
-function renderAll() {
-  if (!state.data || !state.user) return;
-  renderStats(); renderHomeAnn(); renderHomeDuty();
-  refreshSelect("#rosterUnit", [...new Set(state.data.roster.map(r => r.unit))], "units");
-  refreshSelect("#dirFilter", [...new Set(state.data.staff.map(s => s.unit))], "units");
-  refreshSelect("#docFilter", [...new Set(state.data.docs.map(d => d.cat))], "categories");
-  renderAnn(); renderRoster(); renderOncall(); renderLeave(); renderDocs(); renderDir(); renderUnitExt();
-}
-
-function refreshSelect(sel, values, word) {
-  const el = $(sel), cur = el.value;
-  el.innerHTML = `<option value="">All ${word}</option>` + values.filter(Boolean).sort()
-    .map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
-  if (values.includes(cur)) el.value = cur;
-}
-
-function renderQuickLinks() {
-  const links = Array.isArray(CFG.quickLinks) ? CFG.quickLinks : [];
-  $("#qlinks").innerHTML = links.map(l => isHttpUrl(l.url)
-    ? `<a class="qlink" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer"><span class="ic">${esc(l.icon || "🔗")}</span>${esc(l.label)}</a>`
-    : `<span class="qlink unset" title="Link not set yet (config.js)"><span class="ic">${esc(l.icon || "🔗")}</span>${esc(l.label)}</span>`
-  ).join("") || '<p class="small" style="margin:0;">No quick links set.</p>';
-}
-
-function renderStats() {
-  const t = todayIdx();
-  $("#statDuty").textContent = state.data.roster.filter(r => r.d[t] !== "cuti").length;
-  $("#statDutyNote").textContent = new Date().toLocaleDateString("en-GB", { weekday: "long" });
-  $("#statLeave").textContent = state.data.leave.length;
-  $("#statAnn").textContent = state.data.announcements.length;
-  $("#statAnnNote").textContent = state.data.announcements.filter(a => a.pinned).length + " pinned";
-  $("#statStaff").textContent = state.data.staff.length;
-  $("#statStaffNote").textContent = new Set(state.data.staff.map(s => s.unit)).size + " units";
-}
-
-function annHTML(a, withActions) {
-  return `<div class="ann"><div class="main">
-    <div class="top">
-      <span class="tag ${esc(a.tag)}">${esc(a.tag)}</span>
-      <span class="title">${esc(a.title)}</span>
-      ${a.pinned ? '<span class="pin">📌 Pinned</span>' : ""}
-      ${withActions && state.editing && state.notifyAnn.has(a.id) ? '<span class="pin">🔔 Will notify on save</span>' : ""}
-      <span class="date">${esc(a.date)}</span>
-    </div>
-    <p class="txt">${esc(a.text)}</p>
-  </div>${withActions ? actions("announcements", a.id) : ""}</div>`;
-}
-const annSorted = () => state.data.announcements.slice().sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
-
-function renderHomeAnn() {
-  $("#homeAnn").innerHTML = annSorted().slice(0, 4).map(a => annHTML(a, false)).join("")
-    || '<div class="empty">No announcements.</div>';
-}
-
-function renderHomeDuty() {
-  const t = todayIdx();
-  const rows = state.data.roster.filter(r => r.d[t] !== "cuti");
-  $("#homeDuty").innerHTML = rows.length ? rows.map(r =>
-    `<tr><td>${esc(r.name)}</td><td>${esc(r.unit)}</td>
-      <td><span class="shift ${esc(r.d[t])}">${esc(SHIFT_LABEL[r.d[t]] || r.d[t])}</span></td><td>${esc(r.ext)}</td></tr>`
-  ).join("") : '<tr><td colspan="4" class="empty">No one rostered today.</td></tr>';
-}
-
-function renderAnn() {
-  const q = $("#annSearch").value.trim().toLowerCase(), f = $("#annFilter").value;
-  const rows = annSorted().filter(a => !f || a.tag === f)
-    .filter(a => !q || (a.title + " " + a.text).toLowerCase().includes(q));
-  $("#annList").innerHTML = rows.length ? rows.map(a => annHTML(a, true)).join("")
-    : '<div class="empty">No announcements match your search.</div>';
-}
-$("#annSearch").addEventListener("input", renderAnn);
-$("#annFilter").addEventListener("change", renderAnn);
-
-function renderRoster() {
-  const t = todayIdx(), u = $("#rosterUnit").value;
-  $("#rosterHead").innerHTML = "<th>Staff</th><th>Unit</th>"
-    + DAY_NAMES.map((d, i) => `<th class="${i === t ? "today" : ""}">${d}</th>`).join("")
-    + '<th class="admin-only">Actions</th>';
-  const rows = state.data.roster.filter(r => !u || r.unit === u);
-  $("#rosterBody").innerHTML = rows.length ? rows.map(r => {
-    const cells = r.d.map((v, i) => `<td class="${i === t ? "today" : ""}">${state.editing
-      ? `<select class="shift-sel" data-rid="${esc(r.id)}" data-day="${i}" aria-label="${esc(r.name)} ${DAY_NAMES[i]}">${
-          SHIFTS.map(s => `<option value="${s[0]}" ${v === s[0] ? "selected" : ""}>${s[1]}</option>`).join("")}</select>`
-      : `<span class="shift ${esc(v)}">${esc(SHIFT_LABEL[v] || v)}</span>`}</td>`).join("");
-    return `<tr><td><strong>${esc(r.name)}</strong></td><td>${esc(r.unit)}</td>${cells}
-      <td class="admin-only">${actions("roster", r.id)}</td></tr>`;
-  }).join("") : '<tr><td colspan="10" class="empty">No staff in this unit.</td></tr>';
-
-  $$("#rosterBody .shift-sel").forEach(sel => sel.addEventListener("change", () => {
-    const rec = state.data.roster.find(r => r.id === sel.dataset.rid);
-    rec.d[+sel.dataset.day] = sel.value;
-    markDirty(); renderStats(); renderHomeDuty();
-  }));
-}
-$("#rosterUnit").addEventListener("change", renderRoster);
-
-function renderOncall() {
-  $("#oncallBody").innerHTML = state.data.oncall.map(r =>
-    `<tr><td><strong>${esc(r.date)}</strong></td><td>${esc(r.officer)}</td><td>${esc(r.contact)}</td>
-      <td class="admin-only">${actions("oncall", r.id)}</td></tr>`).join("")
-    || '<tr><td colspan="4" class="empty">No on-call entries.</td></tr>';
-}
-function renderLeave() {
-  $("#leaveBody").innerHTML = state.data.leave.map(r =>
-    `<tr><td>${esc(r.name)}</td><td>${esc(r.type)}</td><td>${esc(r.dates)}</td>
-      <td class="admin-only">${actions("leave", r.id)}</td></tr>`).join("")
-    || '<tr><td colspan="4" class="empty">No leave recorded.</td></tr>';
-}
-
-function renderDocs() {
-  const q = $("#docSearch").value.trim().toLowerCase(), f = $("#docFilter").value;
-  const rows = state.data.docs.filter(d => !f || d.cat === f)
-    .filter(d => !q || (d.name + " " + d.cat).toLowerCase().includes(q));
-  const extClass = e => ["pdf", "docx", "xlsx"].includes(e) ? e : "other";
-  $("#docList").innerHTML = rows.length ? rows.map(d => `<div class="doc">
-      <div class="ext ${extClass(d.ext)}">${esc(String(d.ext || "").toUpperCase())}</div>
-      <div class="info"><p class="name">${esc(d.name)}</p>
-        <p class="sub">${esc(d.cat)}${d.size ? " · " + esc(d.size) : ""}${d.upd ? " · Updated " + esc(d.upd) : ""}</p></div>
-      ${isHttpUrl(d.url)
-        ? `<a class="btn" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Open</a>`
-        : `<button class="btn" disabled title="No link set yet">Open</button>`}
-      ${actions("docs", d.id)}
-    </div>`).join("")
-    : '<div class="card"><div class="empty">No documents match your search.</div></div>';
-}
-$("#docSearch").addEventListener("input", renderDocs);
-$("#docFilter").addEventListener("change", renderDocs);
-
-function renderDir() {
-  const q = $("#dirSearch").value.trim().toLowerCase(), f = $("#dirFilter").value;
-  const rows = state.data.staff.filter(s => !f || s.unit === f)
-    .filter(s => !q || (s.name + " " + s.role + " " + s.unit + " " + s.ext).toLowerCase().includes(q));
-  $("#dirCount").textContent = rows.length + " listed";
-  $("#dirList").innerHTML = rows.length ? rows.map(s => {
-    const linked = String(s.id).startsWith("acc-");
-    return `<div class="person">
-      <div class="avatar">${esc(initials(s.name))}</div>
-      <div><div class="n">${esc(s.name)}</div><div class="r">${esc(s.role)} · ${esc(s.unit)}</div></div>
-      <div class="ext-no"><div class="num">${esc(s.ext || "—")}</div><div class="lbl">Ext</div></div>
-      ${linked
-        ? `<span class="row-actions admin-only"><span class="linked-tag">✓ Portal account</span>
-             <button class="btn sm ghost" data-goto="accounts">Edit in Staff Accounts</button></span>`
-        : actions("staff", s.id)}
-    </div>`;
-  }).join("") : '<div class="empty">No staff match your search.</div>';
-}
-$("#dirSearch").addEventListener("input", renderDir);
-$("#dirFilter").addEventListener("change", renderDir);
-
-function renderUnitExt() {
-  $("#unitExt").innerHTML = state.data.unitExt.map(u =>
-    `<tr><td>${esc(u.unit)}</td><td><strong style="font-family:ui-monospace,Menlo,monospace;">${esc(u.ext)}</strong></td>
-      <td class="admin-only">${actions("unitExt", u.id)}</td></tr>`).join("")
-    || '<tr><td colspan="3" class="empty">No extensions listed.</td></tr>';
-}
 
 /* ============================================================================
    STAFF ACCOUNTS (administrators)
@@ -1177,10 +1209,10 @@ async function accountAction(kind, email) {
             !confirm(`Give ${res.profile.name} ADMINISTRATOR access? They will be able to edit all content and every staff record.`)) return true;
       }
       state.users = (await api("updateUser", patch)).users;
-      if (me) { Object.assign(state.user, res.profile); $("#whoName").textContent = state.user.name; }
+      if (me) { Object.assign(state.user, res.profile); updateWho(); }
       renderAccounts();
       toast("Staff details updated.");
-      if (!state.dirty) loadData().then(renderAll).catch(() => {});
+      loadData().then(renderAll).catch(() => {});
     }, "Save details");
     return;
   }
@@ -1366,7 +1398,7 @@ function onForegroundMessage(payload) {
   if (d.tag === "registration" && state.user && state.user.role === "admin") {
     state.pendingCount++; updatePendingIndicators();
   }
-  if (state.user && !state.editing && !state.dirty) {
+  if (state.user && !modalOpen()) {
     loadData().then(renderAll).catch(() => {});
   }
 }

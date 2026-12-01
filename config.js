@@ -8,11 +8,12 @@ self.PORTAL_CONFIG = {
 
   // Firebase console → Project settings (gear) → General → Your apps → Web app → SDK setup (Config)
   firebase: {
-    apiKey:            "PASTE_FIREBASE_API_KEY",
-    authDomain:        "PASTE_PROJECT_ID.firebaseapp.com",
-    projectId:         "PASTE_PROJECT_ID",
-    appId:             "PASTE_APP_ID",
-    messagingSenderId: "PASTE_SENDER_ID"
+    apiKey: "AIzaSyDxbUDMQUNP9Nn9a9u8JUAKstCHfad27ns",
+    authDomain: "portal-kk-meru.firebaseapp.com",
+    projectId: "portal-kk-meru",
+    storageBucket: "portal-kk-meru.firebasestorage.app",
+    messagingSenderId: "736035099824",
+    appId: "1:736035099824:web:a49ddcafb7d556321f1775"
   },
 
   // Push notifications: Firebase console → Project settings → Cloud Messaging →
